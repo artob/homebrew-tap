@@ -13,10 +13,10 @@ class Engross < Formula
 
   bottle do
     root_url "https://ghcr.io/v2/artob/tap"
-    manifest_sha256 "1a56b7768d75b298d94ae4b3aedc8b0541bc72a1c91baa255b1dfdf3b79c97c7"
-    sha256 cellar: :any_skip_relocation, arm64_sequoia: "ca88b10ca7149bb6e4ea1401edaf2f5e5219094ea1834ced84f4f5441a5e2242"
-    sha256 cellar: :any,                 arm64_linux:   "52800dd16fbb8b0be01ba2b13aaa5689522775909e87449ea887bd2d7abe5c98"
-    sha256 cellar: :any,                 x86_64_linux:  "a2836f9a8b9fe057acf70103a92299013b5eaf2dcd491d2bf3f20eede334284c"
+    manifest_sha256 "f6f67bc9d2344e5ee1a06c5e6616f0c5ef5dcbd458f285b3daace7ec16c3bb2e"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "9ae11ae06d65e5d2038c8f580f1d3295997f59145321a805c386b2d84948fc42"
+    sha256 cellar: :any,                 arm64_linux:   "75f1546873d191872d5f83f94b4ddda0763d3164991daa21cb7a34749b6f022b"
+    sha256 cellar: :any,                 x86_64_linux:  "8412e4e03fc83359547d4d23162b6b4377b3b883c1f781dd0fc640fb8a5f9ec3"
   end
 
   depends_on "rust" => :build
