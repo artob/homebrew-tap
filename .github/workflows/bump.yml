@@ -1,11 +1,13 @@
 # Publishes a new version of a formula, with its bottles, as soon as the
-# formula's project releases it. The project's release workflow asks for it
-# by pushing a branch named `bump/FORMULA/VERSION` here, with a deploy key.
-# This bumps the formula on that branch, builds and tests its bottles as
-# `tests.yml` does, publishes them as `publish.yml` does, and pushes the
-# result to `master`, deleting the branch. Nothing reaches `master` unless
-# every bottle builds and passes the formula's test. It can also be run by
-# hand, for a release that no branch was pushed for.
+# formula's project releases it. The project asks for it once it tags the
+# version, by pushing a branch named `bump/FORMULA/VERSION` here, with a
+# deploy key. This bumps the formula on that branch and builds and tests its
+# bottles as `tests.yml` does, while the project builds its release; once
+# the project's GitHub release is published, it publishes the bottles as
+# `publish.yml` does and pushes the result to `master`, deleting the branch.
+# Nothing reaches `master` unless every bottle builds and passes the
+# formula's test, and the release is published within an hour. It can also
+# be run by hand, for a release that no branch was pushed for.
 name: brew release
 
 on:
@@ -23,9 +25,10 @@ on:
 
 permissions: {}
 
-# One at a time, as each pushes to `master`.
+# A request made again takes the place of one in progress.
 concurrency:
-  group: bump
+  group: brew-release-${{ inputs.formula || github.ref_name }}-${{ inputs.version }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -40,6 +43,7 @@ jobs:
       formula: ${{ steps.request.outputs.formula }}
       branch: ${{ steps.request.outputs.branch }}
       sha: ${{ steps.bump.outputs.sha }}
+      url: ${{ steps.bump.outputs.url }}
       bottles: ${{ steps.bump.outputs.bottles }}
     steps:
       - name: Set up Homebrew
@@ -99,8 +103,11 @@ jobs:
             exit 0
           fi
           git push --force origin "HEAD:refs/heads/$BRANCH"
-          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
-          echo "bottles=true" >>"$GITHUB_OUTPUT"
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "url=$(brew info --json=v2 "$FORMULA" | jq -r '.formulae[0].urls.stable.url')"
+            echo "bottles=true"
+          } >>"$GITHUB_OUTPUT"
 
   bottle:
     needs: bump
@@ -161,9 +168,47 @@ jobs:
           name: bottles_${{ matrix.os }}
           path: '*.bottle.*'
 
-  publish:
-    needs: [bump, bottle]
+  # A formula that builds from a GitHub tag's source is published only once
+  # the project publishes that tag's release, which GitHub shows no one as
+  # long as it's a draft. The project asks for the formula when it tags the
+  # version, so that its bottles build while the project builds the release.
+  release:
+    needs: bump
+    if: needs.bump.outputs.bottles == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions: {}
+    steps:
+      - name: Wait for the release
+        env:
+          URL: ${{ needs.bump.outputs.url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pattern='^https://github\.com/([^/]+/[^/]+)/archive/refs/tags/(.+)\.tar\.gz$'
+          if [[ ! "$URL" =~ $pattern ]]
+          then
+            echo "::notice::$URL is no GitHub tag's source, with a release to wait for."
+            exit 0
+          fi
+          repository="${BASH_REMATCH[1]}"
+          tag="${BASH_REMATCH[2]}"
+          for _ in {1..120}
+          do
+            if gh api "repos/$repository/releases/tags/$tag" --silent
+            then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$repository published no release for $tag within an hour."
+          exit 1
+
+  publish:
+    needs: [bump, bottle, release]
+    runs-on: ubuntu-latest
+    # One at a time, as each pushes to `master`.
+    concurrency:
+      group: brew-release-publish
     permissions:
       attestations: write
       contents: write
@@ -189,6 +234,20 @@ jobs:
         run: |
           git -C "$REPOSITORY_PATH" fetch origin "$SHA"
           git -C "$REPOSITORY_PATH" checkout --force -B master "$SHA"
+
+      # As when a later version was published while this one waited.
+      - name: Check that the formula is unchanged on `master`
+        env:
+          REPOSITORY_PATH: ${{ steps.set-up-homebrew.outputs.repository-path }}
+          FORMULA: ${{ needs.bump.outputs.formula }}
+        run: |
+          git -C "$REPOSITORY_PATH" fetch origin master
+          base="$(git -C "$REPOSITORY_PATH" merge-base HEAD FETCH_HEAD)"
+          if ! git -C "$REPOSITORY_PATH" diff --quiet "$base" FETCH_HEAD -- "Formula/${FORMULA##*/}.rb"
+          then
+            echo "::error::$FORMULA changed on master since this bump began."
+            exit 1
+          fi
 
       - name: Download bottles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
