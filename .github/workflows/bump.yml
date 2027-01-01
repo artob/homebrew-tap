@@ -6,7 +6,7 @@
 # result to `master`, deleting the branch. Nothing reaches `master` unless
 # every bottle builds and passes the formula's test. It can also be run by
 # hand, for a release that no branch was pushed for.
-name: brew bump
+name: brew release
 
 on:
   push:
