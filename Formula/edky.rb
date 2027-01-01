@@ -11,6 +11,14 @@ class Edky < Formula
     strategy :github_latest
   end
 
+  bottle do
+    root_url "https://ghcr.io/v2/artob/tap"
+    manifest_sha256 "3abff01933c2142775db73fb903d68efef53a232bc7adce94dfc942733cb20dd"
+    sha256 cellar: :any_skip_relocation, arm64_sequoia: "4bf0a4864d673e66eb4a3c531e1f48e788f369f02e291d7ca4d5f10b20b577a0"
+    sha256 cellar: :any,                 arm64_linux:   "8b271a5176486bd1ca55bcf9010cc4bc484c737c33769da0d0b04275cfe2af96"
+    sha256 cellar: :any,                 x86_64_linux:  "8247bb1fd318a573966954469b9c7b910efa3308e63b3ff75d7045d9c3fa15b1"
+  end
+
   depends_on "rust" => :build
 
   def install
