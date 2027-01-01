@@ -1,8 +1,8 @@
 class Engross < Formula
   desc "Convert Markdown into legal PDFs"
   homepage "https://github.com/artob/engross"
-  url "https://github.com/artob/engross/archive/refs/tags/0.0.4.tar.gz"
-  sha256 "47d33e99a8375685250f8e03570c4b82bfefabf38dbdb66a4c4d0fddc5b9580b"
+  url "https://github.com/artob/engross/archive/refs/tags/0.0.5.tar.gz"
+  sha256 "2f9acfbc6436ef26f121f498fb3d1b7975ce9c7cd82d1d36b4687c42073d9c84"
   license "Unlicense"
   head "https://github.com/artob/engross.git", branch: "master"
 
