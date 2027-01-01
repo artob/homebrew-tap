@@ -1,0 +1,229 @@
+# Publishes a new version of a formula, with its bottles, as soon as the
+# formula's project releases it. The project's release workflow asks for it
+# by pushing a branch named `bump/FORMULA/VERSION` here, with a deploy key.
+# This bumps the formula on that branch, builds and tests its bottles as
+# `tests.yml` does, publishes them as `publish.yml` does, and pushes the
+# result to `master`, deleting the branch. Nothing reaches `master` unless
+# every bottle builds and passes the formula's test. It can also be run by
+# hand, for a release that no branch was pushed for.
+name: brew bump
+
+on:
+  push:
+    branches:
+      - bump/*/*
+  workflow_dispatch:
+    inputs:
+      formula:
+        description: Formula to bump (e.g., engross)
+        required: true
+      version:
+        description: Version to bump it to (e.g., 0.0.5)
+        required: true
+
+permissions: {}
+
+# One at a time, as each pushes to `master`.
+concurrency:
+  group: bump
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      formula: ${{ steps.request.outputs.formula }}
+      branch: ${{ steps.request.outputs.branch }}
+      sha: ${{ steps.bump.outputs.sha }}
+      bottles: ${{ steps.bump.outputs.bottles }}
+    steps:
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up git
+        uses: Homebrew/actions/git-user-config@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
+        with:
+          username: github-actions[bot]
+
+      - name: Read the request
+        id: request
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_FORMULA: ${{ inputs.formula }}
+          INPUT_VERSION: ${{ inputs.version }}
+          TAP_NAME: ${{ steps.set-up-homebrew.outputs.tap-name }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]
+          then
+            IFS=/ read -r _ formula version <<<"$REF_NAME"
+          else
+            formula="$INPUT_FORMULA"
+            version="$INPUT_VERSION"
+          fi
+          [[ "$formula" =~ ^[a-z0-9][a-z0-9._+-]*$ && -f "Formula/$formula.rb" ]]
+          [[ "$version" =~ ^[0-9][0-9A-Za-z._+-]*$ ]]
+          {
+            echo "formula=$TAP_NAME/$formula"
+            echo "version=$version"
+            echo "branch=bump/$formula/$version"
+          } >>"$GITHUB_OUTPUT"
+
+      # A version that is already published, with its bottles, needs nothing.
+      - name: Bump the formula
+        id: bump
+        env:
+          FORMULA: ${{ steps.request.outputs.formula }}
+          VERSION: ${{ steps.request.outputs.version }}
+          BRANCH: ${{ steps.request.outputs.branch }}
+          HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          info="$(brew info --json=v2 "$FORMULA")"
+          if [[ "$(jq -r '.formulae[0].versions.stable' <<<"$info")" != "$VERSION" ]]
+          then
+            brew bump-formula-pr --write-only --commit --no-audit --version="$VERSION" "$FORMULA"
+          elif ! jq -e '.formulae[0].bottle.stable.files // {} | length == 0' <<<"$info"
+          then
+            echo "::notice::$FORMULA $VERSION is already published."
+            if git ls-remote --exit-code origin "refs/heads/$BRANCH"
+            then
+              git push origin --delete "$BRANCH"
+            fi
+            exit 0
+          fi
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+          echo "bottles=true" >>"$GITHUB_OUTPUT"
+
+  bottle:
+    needs: bump
+    if: needs.bump.outputs.bottles == 'true'
+    strategy:
+      # As in `tests.yml`.
+      matrix:
+        os: [ macos-15 ]
+        include:
+          - os: ubuntu-latest
+            container:
+              image: ghcr.io/homebrew/brew:main
+              options: --privileged
+          - os: ubuntu-24.04-arm
+            container:
+              image: ghcr.io/homebrew/brew:main
+              options: --privileged
+    runs-on: ${{ matrix.os }}
+    container: ${{ fromJSON(toJSON(matrix.container)) }} # zizmor: ignore[unpinned-images]
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Homebrew Bundler RubyGems
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.set-up-homebrew.outputs.gems-path }}
+          key: ${{ matrix.os }}-rubygems-${{ steps.set-up-homebrew.outputs.gems-hash }}
+          restore-keys: ${{ matrix.os }}-rubygems-
+
+      - run: brew test-bot --only-cleanup-before
+
+      - run: brew test-bot --only-setup
+
+      - name: Check out the bump
+        env:
+          REPOSITORY_PATH: ${{ steps.set-up-homebrew.outputs.repository-path }}
+          SHA: ${{ needs.bump.outputs.sha }}
+        run: |
+          git -C "$REPOSITORY_PATH" fetch origin "$SHA"
+          git -C "$REPOSITORY_PATH" checkout --force -B master "$SHA"
+
+      - run: brew test-bot --only-tap-syntax
+
+      - run: brew test-bot --only-formulae --root-url=https://ghcr.io/v2/artob/tap --testing-formulae="$FORMULA"
+        env:
+          FORMULA: ${{ needs.bump.outputs.formula }}
+
+      - name: Upload bottles as artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bottles_${{ matrix.os }}
+          path: '*.bottle.*'
+
+  publish:
+    needs: [bump, bottle]
+    runs-on: ubuntu-latest
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+      packages: write
+    steps:
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up git
+        id: git_setup
+        uses: Homebrew/actions/git-user-config@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
+        with:
+          username: github-actions[bot]
+
+      - name: Check out the bump
+        env:
+          REPOSITORY_PATH: ${{ steps.set-up-homebrew.outputs.repository-path }}
+          SHA: ${{ needs.bump.outputs.sha }}
+        run: |
+          git -C "$REPOSITORY_PATH" fetch origin "$SHA"
+          git -C "$REPOSITORY_PATH" checkout --force -B master "$SHA"
+
+      - name: Download bottles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bottles_*
+          path: ${{ runner.temp }}/bottles
+          merge-multiple: true
+
+      # Before the upload, which publishes each bottle's attestation with it.
+      - name: Generate build provenance
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: "${{ runner.temp }}/bottles/*.tar.gz"
+
+      - name: Upload bottles
+        working-directory: ${{ runner.temp }}/bottles
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
+          HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
+          HOMEBREW_GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
+          # Published with each bottle, for `brew` to verify before installing it.
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: brew pr-upload --debug --attestation-bundle="$ATTESTATION_BUNDLE"
+
+      - name: Push commits
+        uses: Homebrew/actions/git-try-push@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
+        with:
+          directory: ${{ steps.set-up-homebrew.outputs.repository-path }}
+          branch: master
+
+      - name: Delete the branch
+        env:
+          REPOSITORY_PATH: ${{ steps.set-up-homebrew.outputs.repository-path }}
+          BRANCH: ${{ needs.bump.outputs.branch }}
+        run: git -C "$REPOSITORY_PATH" push origin --delete "$BRANCH"
