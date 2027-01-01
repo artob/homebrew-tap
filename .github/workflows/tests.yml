@@ -4,7 +4,7 @@ name: brew test-bot
 on:
   push:
     branches:
-      - main
+      - master
   pull_request:
 
 permissions: {}
@@ -16,10 +16,17 @@ defaults:
 jobs:
   test-bot:
     strategy:
+      # Bottles for what Homebrew supports best: a macOS 15 bottle pours on
+      # macOS 15 and later, on Apple silicon, and the Linux ones on x86_64 and
+      # ARM64. Keep `bump.yml`'s matrix the same.
       matrix:
-        os: [ macos-26 ]
+        os: [ macos-15 ]
         include:
           - os: ubuntu-latest
+            container:
+              image: ghcr.io/homebrew/brew:main
+              options: --privileged
+          - os: ubuntu-24.04-arm
             container:
               image: ghcr.io/homebrew/brew:main
               options: --privileged
