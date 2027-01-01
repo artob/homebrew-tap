@@ -1,20 +1,44 @@
-# Artob Tap
+# Homebrew Tap for Arto Bendiken
 
-## How do I install packages?
+This repository contains public Homebrew formulas for [@artob].
 
-`brew install artob/tap/<package>`
+## Prerequisites
 
-You can also run `brew tap artob/tap` and then install by name.
-If a formula and a cask share a name, use `brew install --cask` to select the cask.
+- [Homebrew](https://brew.sh)
 
-Or, in a `brew bundle` `Brewfile`:
+## Configuration
 
-```ruby
-tap "artob/tap"
-brew "<formula>"
-cask "<cask>"
+Firstly, register this tap in your local Homebrew installation with:
+
+```bash
+brew tap artob/tap
 ```
 
-## Documentation
+## Installation
 
-`brew help`, `man brew` or check [Homebrew's documentation](https://docs.brew.sh).
+### Install [Edky]
+
+```bash
+brew install artob/tap/edky
+```
+
+### Install [Engross]
+
+```bash
+brew install artob/tap/engross
+```
+
+### Install [Readmer]
+
+```bash
+brew install artob/tap/readmer
+```
+
+## Troubleshooting
+
+See [Homebrew's documentation](https://docs.brew.sh) in case of any trouble.
+
+[@artob]: https://github.com/artob
+[Edky]: https://github.com/artob/edky
+[Engross]: https://github.com/artob/engross
+[Readmer]: https://github.com/artob/readmer
