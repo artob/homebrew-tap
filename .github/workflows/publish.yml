@@ -82,4 +82,4 @@ jobs:
       - name: Push commits
         uses: Homebrew/actions/git-try-push@adc387859055a3361ce97cd8b835d79563269a3f # 2026.12.21.1
         with:
-          branch: main
+          branch: master
